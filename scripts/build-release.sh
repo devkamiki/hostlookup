@@ -41,6 +41,7 @@ docker run --rm \
 
     rm -rf /home/vagrant/build
     mkdir -p /home/vagrant/build /home/vagrant/.android /home/vagrant/.gradle
+    git config --global --add safe.directory "*"
     git clone /workspace /home/vagrant/build/de.obsp.hostlookup
     git -C /home/vagrant/build/de.obsp.hostlookup remote set-url origin https://github.com/devkamiki/hostlookup
     git -C /home/vagrant/build/de.obsp.hostlookup checkout -f "$COMMIT_SHA"
