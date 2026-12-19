@@ -73,7 +73,7 @@ jobs:
           test -f "$apk"
           test -f "$fdroid_unsigned"
 
-          digest="$(apksigner verify --print-certs "$apk" | awk -F': ' '/SHA-256 digest/ { print $2; exit }')"
+          digest="$(apksigner verify --print-certs "$apk" | awk '/certificate SHA-256 digest:/ { print $NF; exit }')"
           test "$digest" = "9e3898a2aa7424df7c08938f0a4250e3b40751f22a12decfdb394590b8fbcc56"
 
           python3 - "$apk" "$GITHUB_SHA" <<'PY'
@@ -113,7 +113,7 @@ jobs:
               export DEBIAN_FRONTEND=noninteractive
               apt-get update
               apt-get install -y apksigcopier apksigner
-              apksigcopier copy "$APK_PATH" "$UNSIGNED_PATH" /tmp/sigcp.apk
+              python3 -c "import apksigcopier, sys; apksigcopier.do_copy(sys.argv[1], sys.argv[2], sys.argv[3], v1_only=False, exclude=apksigcopier.exclude_meta)" "$APK_PATH" "$UNSIGNED_PATH" /tmp/sigcp.apk
               apksigner verify --verbose /tmp/sigcp.apk
             '
 
