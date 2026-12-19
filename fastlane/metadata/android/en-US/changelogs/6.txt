@@ -1,0 +1,1 @@
+Builds release APKs reproducibly in F-Droid's Debian Trixie build environment. Includes 0.2.3 faster DNS lookups, background lookup service, and location fallbacks, plus 0.2.2 translations.

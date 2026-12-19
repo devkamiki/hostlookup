@@ -2,8 +2,8 @@
 # Align and sign assembleRelease output the same way F-Droid expects:
 # 16 KiB page alignment with apksigner-style padding, then v1/v2/v3 signing.
 #
-# Build the unsigned APK first with CARGO_HOME=/home/vagrant/.cargo so
-# libhostlookup.so panic paths match F-Droid's builder.
+# Build the unsigned APK first with scripts/build-release.sh so OpenJDK 21,
+# Debian Trixie zlib, crate paths, and VCS info match F-Droid's builder.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -52,16 +52,33 @@ trap cleanup EXIT
 aligned="$work/aligned.apk"
 
 if [[ -z "$tools" ]]; then
-  git clone --quiet --depth 1 --branch v0.3.0 \
+  git clone --quiet --depth 1 --branch v0.3.2 \
     https://gitlab.com/fdroid/reproducible-apk-tools.git "$work/reproducible-apk-tools"
   tools="$work/reproducible-apk-tools"
+fi
+
+apksigner_bin="${APKSIGNER:-}"
+if [[ -z "$apksigner_bin" ]]; then
+  apksigner_bin="$(command -v apksigner || true)"
+fi
+if [[ -z "$apksigner_bin" ]]; then
+  sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+  for candidate in "$sdk_root"/build-tools/*/apksigner; do
+    if [[ -x "$candidate" ]]; then
+      apksigner_bin="$candidate"
+    fi
+  done
+fi
+if [[ -z "$apksigner_bin" || ! -x "$apksigner_bin" ]]; then
+  echo "apksigner not found; install Android build-tools or apksigner" >&2
+  exit 1
 fi
 
 python3 "$tools/zipalign.py" --page-size 16 --pad-like-apksigner \
   --replace "$unsigned" "$aligned"
 
 mkdir -p "$(dirname "$out")"
-apksigner sign \
+"$apksigner_bin" sign \
   --ks "$store_file" \
   --ks-key-alias "$key_alias" \
   --ks-pass "pass:$store_password" \
@@ -72,5 +89,5 @@ apksigner sign \
   --out "$out" \
   "$aligned"
 
-apksigner verify --verbose --print-certs "$out"
+"$apksigner_bin" verify --verbose --print-certs "$out"
 echo "signed $out"

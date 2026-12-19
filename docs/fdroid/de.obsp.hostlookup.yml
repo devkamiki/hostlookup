@@ -74,7 +74,26 @@ Builds:
     gradle:
       - yes
     srclibs:
-      - reproducible-apk-tools@v0.3.0
+      - reproducible-apk-tools@v0.3.2
+    prebuild:
+      - rustup default 1.95.0
+      - rustup target add aarch64-linux-android x86_64-linux-android
+    ndk: 28.2.13676358
+    postbuild:
+      - mv $$OUT$$ unaligned.apk
+      - $$reproducible-apk-tools$$/zipalign.py --page-size 16 --pad-like-apksigner
+        --replace unaligned.apk $$OUT$$
+  - versionName: 0.2.4
+    versionCode: 6
+    commit: v0.2.4
+    subdir: app
+    sudo:
+      - apt-get update
+      - apt-get install -y gcc libc-dev rustup
+    gradle:
+      - yes
+    srclibs:
+      - reproducible-apk-tools@v0.3.2
     prebuild:
       - rustup default 1.95.0
       - rustup target add aarch64-linux-android x86_64-linux-android
@@ -111,13 +130,14 @@ MaintainerNotes: |
   ja-JP, and ko-KR.  Run `fdroid rewritemeta de.obsp.hostlookup` and
   `fdroid lint de.obsp.hostlookup` after any edit.
 
-  GitHub APKs are 16 KiB-aligned with reproducible-apk-tools zipalign.py
-  and signed with apksigner using the HostLookup release key.  Do not
-  upload assembleRelease unsigned output.  Native builds must use
-  CARGO_HOME=/home/vagrant/.cargo so crate paths in libhostlookup.so
-  match this builder.
+  GitHub APKs are built cleanly from the tagged commit inside
+  registry.gitlab.com/fdroid/fdroidserver:buildserver-trixie (via
+  scripts/build-release.sh and .github/workflows/release.yml), 16 KiB-aligned
+  with reproducible-apk-tools@v0.3.2 zipalign.py, and signed with apksigner
+  using the HostLookup release key.  Do not upload assembleRelease unsigned
+  output or host-built APKs with mismatched JDK/zlib versions.
 
 AutoUpdateMode: Version
 UpdateCheckMode: Tags
-CurrentVersion: 0.2.3
-CurrentVersionCode: 5
+CurrentVersion: 0.2.4
+CurrentVersionCode: 6

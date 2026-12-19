@@ -359,7 +359,7 @@ final class RipeStatClient {
         connection.setReadTimeout(readMs);
         connection.setInstanceFollowRedirects(true);
         connection.setRequestProperty("Accept", "application/json");
-        connection.setRequestProperty("User-Agent", "HostLookup/0.2.3 Android");
+        connection.setRequestProperty("User-Agent", "HostLookup/0.2.4 Android");
         try {
             if (task.cancelled || Thread.currentThread().isInterrupted()) throw new InterruptedException();
             int status = connection.getResponseCode();

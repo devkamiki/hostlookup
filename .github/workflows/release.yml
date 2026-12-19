@@ -4,6 +4,7 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -14,43 +15,28 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
-
-      - uses: actions/setup-java@v4
         with:
-          distribution: temurin
-          java-version: "17"
+          fetch-depth: 0
 
-      - uses: android-actions/setup-android@v3
-
-      - name: Install the SDK and native build tools
+      - name: Ensure apksigner is installed
         run: |
-          sudo apt-get update
-          sudo apt-get install -y gcc libc6-dev cmake python3 git
-          yes | sdkmanager --licenses >/dev/null || true
-          sdkmanager --install \
-            "platforms;android-37" \
-            "build-tools;36.0.0" \
-            "ndk;28.2.13676358"
-          echo "$ANDROID_SDK_ROOT/build-tools/36.0.0" >> "$GITHUB_PATH"
-          echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          if ! command -v apksigner >/dev/null 2>&1; then
+            latest_bt=""
+            for dir in /usr/local/lib/android/sdk/build-tools/*; do
+              if [[ -x "$dir/apksigner" ]]; then
+                latest_bt="$dir"
+              fi
+            done
+            if [[ -n "$latest_bt" ]]; then
+              echo "$latest_bt" >> "$GITHUB_PATH"
+            else
+              sudo apt-get update
+              sudo apt-get install -y apksigner
+            fi
+          fi
 
-      - uses: dtolnay/rust-toolchain@1.95.0
-        with:
-          targets: aarch64-linux-android,x86_64-linux-android
-
-      - name: Use the F-Droid cargo home
-        run: |
-          sudo mkdir -p /home/vagrant
-          sudo chown -R "$USER:$USER" /home/vagrant
-          echo "CARGO_HOME=/home/vagrant/.cargo" >> "$GITHUB_ENV"
-
-      - uses: actions/cache@v4
-        with:
-          path: /home/vagrant/.cargo/registry
-          key: cargo-${{ hashFiles('native/Cargo.lock') }}
-
-      - name: Build the unsigned APK
-        run: ./gradlew assembleRelease --no-daemon
+      - name: Build the unsigned APK in F-Droid buildserver-trixie
+        run: bash scripts/build-release.sh
 
       - name: Sign
         env:
@@ -60,6 +46,10 @@ jobs:
           KEY_ALIAS: ${{ secrets.HOSTLOOKUP_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.HOSTLOOKUP_KEY_PASSWORD }}
         run: |
+          cleanup() {
+            rm -f "${{ runner.temp }}/release.jks" "$HOSTLOOKUP_KEYSTORE_PROPERTIES"
+          }
+          trap cleanup EXIT
           umask 077
           printf '%s' "$KEYSTORE_B64" | base64 -d > "${{ runner.temp }}/release.jks"
           printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
@@ -70,17 +60,65 @@ jobs:
             > "$HOSTLOOKUP_KEYSTORE_PROPERTIES"
           scripts/sign-release.sh
 
-      - name: Check the signing key and version
+      - name: Check the signing key, version, VCS info, and F-Droid reproducibility
         run: |
-          version="${GITHUB_REF_NAME#v}"
           gradle_version="$(sed -n 's/.*versionName = "\(.*\)"/\1/p' app/build.gradle.kts | head -n1)"
-          test "$gradle_version" = "$version"
-          apk="app/build/outputs/apk/release/HostLookup-${version}.apk"
+          test -n "$gradle_version"
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            tag_version="${GITHUB_REF_NAME#v}"
+            test "$gradle_version" = "$tag_version"
+          fi
+          apk="app/build/outputs/apk/release/HostLookup-${gradle_version}.apk"
+          fdroid_unsigned="app/build/outputs/apk/release/app-release-fdroid-aligned.apk"
           test -f "$apk"
+          test -f "$fdroid_unsigned"
+
           digest="$(apksigner verify --print-certs "$apk" | awk -F': ' '/SHA-256 digest/ { print $2; exit }')"
           test "$digest" = "9e3898a2aa7424df7c08938f0a4250e3b40751f22a12decfdb394590b8fbcc56"
 
+          python3 - "$apk" "$GITHUB_SHA" <<'PY'
+          import struct, sys, zipfile
+
+          apk_path, expected_sha = sys.argv[1], sys.argv[2]
+          with open(apk_path, "rb") as f:
+              data = f.read()
+
+          with zipfile.ZipFile(apk_path) as zf:
+              vcs = zf.read("META-INF/version-control-info.textproto").decode("utf-8")
+              assert f'revision: "{expected_sha}"' in vcs, f"unexpected VCS info:\n{vcs}"
+
+          eocd = data.rfind(b"PK\x05\x06")
+          assert eocd >= 0, "EOCD not found"
+          _, cd_offset = struct.unpack_from("<II", data, eocd + 12)
+          assert data[cd_offset - 16 : cd_offset] == b"APK Sig Block 42", "missing APK Signing Block"
+          sig_size = struct.unpack_from("<Q", data, cd_offset - 24)[0]
+          pos = cd_offset - sig_size
+          end = cd_offset - 24
+          block_ids = []
+          while pos < end:
+              pair_len = struct.unpack_from("<Q", data, pos)[0]
+              block_id = struct.unpack_from("<I", data, pos + 8)[0]
+              block_ids.append(block_id)
+              pos += 8 + pair_len
+          assert 0x504B4453 not in block_ids, f"unexpected DEPENDENCY_INFO_BLOCK in {block_ids}"
+          print("Verified VCS revision and APK Signing Block IDs:", [hex(i) for i in block_ids])
+          PY
+
+          docker run --rm \
+            -e APK_PATH="/work/$apk" \
+            -e UNSIGNED_PATH="/work/$fdroid_unsigned" \
+            -v "$PWD:/work:ro" \
+            registry.gitlab.com/fdroid/fdroidserver:buildserver-trixie \
+            bash -euxo pipefail -c '
+              export DEBIAN_FRONTEND=noninteractive
+              apt-get update
+              apt-get install -y apksigcopier apksigner
+              apksigcopier copy "$APK_PATH" "$UNSIGNED_PATH" /tmp/sigcp.apk
+              apksigner verify --verbose /tmp/sigcp.apk
+            '
+
       - name: Publish the GitHub release
+        if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

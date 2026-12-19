@@ -63,17 +63,22 @@ The packaging recipe is in [docs/fdroid/de.obsp.hostlookup.yml](docs/fdroid/de.o
 Store text is maintained in `fastlane/metadata/android`. Build an unsigned release with
 `./gradlew assembleRelease`; the APK is written to
 `app/build/outputs/apk/release/app-release-unsigned.apk`. GitHub releases must be
-16 KiB-aligned and signed with the HostLookup release key before upload:
+built cleanly from the tagged commit inside F-Droid's `buildserver-trixie`
+container, 16 KiB-aligned with `reproducible-apk-tools@v0.3.2`, and signed with
+the HostLookup release key before upload. Pushing a `v*` tag runs
+`.github/workflows/release.yml` to build, sign, verify reproducibility, and
+publish the release automatically. To build and sign locally with Docker:
 
 ```bash
-export CARGO_HOME=/home/vagrant/.cargo
-./gradlew assembleRelease
+scripts/build-release.sh
 scripts/sign-release.sh
 ```
 
-F-Droid's builder uses `HOME=/home/vagrant`, so panic paths inside
-`libhostlookup.so` are `/home/vagrant/.cargo/registry/...`. Release builds
-must use that same `CARGO_HOME` or the native library will not match.
+F-Droid's builder runs `registry.gitlab.com/fdroid/fdroidserver:buildserver-trixie`
+with `HOME=/home/vagrant`, OpenJDK 21, and Debian Trixie `zlib1g` 1.3.1.
+Building from a clean committed tag inside that same container keeps
+`libhostlookup.so` crate paths, `classes.dex`, compressed ZIP streams, and
+`META-INF/version-control-info.textproto` byte-for-byte identical to F-Droid.
 `scripts/sign-release.sh` reads `~/.config/hostlookup/keystore.properties` and
 writes `app/build/outputs/apk/release/HostLookup-<version>.apk`.
 
